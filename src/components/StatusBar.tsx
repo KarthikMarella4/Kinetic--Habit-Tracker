@@ -2,6 +2,7 @@
 
 import { Sun, Moon, Settings } from "lucide-react";
 import { useEffect, useState } from "react";
+import { saveWorkspaceSettings } from "@/lib/supabase/settings";
 
 interface StatusBarProps {
   onOpenSettings?: () => void;
@@ -11,18 +12,24 @@ export default function StatusBar({ onOpenSettings }: StatusBarProps) {
   const [isDark, setIsDark] = useState(false);
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem("kinetic_theme_v2");
-      if (saved === "dark") {
-        document.documentElement.classList.add("dark");
-        setIsDark(true);
-      } else {
-        document.documentElement.classList.remove("dark");
+    const applyThemeFromStorage = () => {
+      try {
+        const saved = localStorage.getItem("kinetic_theme_v2");
+        if (saved === "dark") {
+          document.documentElement.classList.add("dark");
+          setIsDark(true);
+        } else {
+          document.documentElement.classList.remove("dark");
+          setIsDark(false);
+        }
+      } catch (_) {
         setIsDark(false);
       }
-    } catch (_) {
-      setIsDark(false);
-    }
+    };
+
+    applyThemeFromStorage();
+    window.addEventListener("kinetic-settings-synced", applyThemeFromStorage);
+    return () => window.removeEventListener("kinetic-settings-synced", applyThemeFromStorage);
   }, []);
 
   const toggleTheme = () => {
@@ -33,12 +40,14 @@ export default function StatusBar({ onOpenSettings }: StatusBarProps) {
       try {
         localStorage.setItem("kinetic_theme_v2", "light");
       } catch (_) { }
+      void saveWorkspaceSettings({ theme: "light" });
     } else {
       html.classList.add("dark");
       setIsDark(true);
       try {
         localStorage.setItem("kinetic_theme_v2", "dark");
       } catch (_) { }
+      void saveWorkspaceSettings({ theme: "dark" });
     }
   };
 

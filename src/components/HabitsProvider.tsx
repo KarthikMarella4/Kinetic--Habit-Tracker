@@ -1,10 +1,28 @@
 "use client";
 
-import { createContext, useContext, useState, useCallback, useEffect, ReactNode } from "react";
+import { createContext, useContext, useState, useCallback, useEffect, useRef, ReactNode } from "react";
 import { Habit, DayInfo, HabitFormData, GoalScheduleType } from "@/lib/types";
 import { getCurrentWeekDays, getFallbackWeekDays, getWeekDaysForDate, getTodayIso, getTomorrowIso, getTomorrowIsoFrom, formatLocalIso, getClientTodayIso, WeekStartDay } from "@/lib/dates";
 import { createDefaultDemoHabits } from "@/lib/demoData";
-import { playCompletionChime } from "@/lib/sound";
+import {
+  playCompletionChime,
+  getSavedSoundProfile,
+  setSavedSoundProfile,
+  getSavedSoundVolume,
+  setSavedSoundVolume,
+} from "@/lib/sound";
+import { createSupabaseClient } from "@/lib/supabase/client";
+import {
+  DEFAULT_WORKSPACE_ID,
+  WORKSPACE_ID_KEY,
+  resolveWorkspaceId,
+} from "@/lib/supabase/workspace";
+import {
+  fetchWorkspaceSettings,
+  saveWorkspaceSettings,
+  WorkspaceSettings,
+} from "@/lib/supabase/settings";
+import { getSavedPin, setSavedPin } from "./PinLock";
 
 export function isHabitActiveOnDate(
   habit: Habit,
@@ -128,15 +146,42 @@ const HabitsContext = createContext<HabitsContextType | null>(null);
 
 const STORAGE_KEY = "kinetic_habits_v3";
 const FRESH_START_KEY = "kinetic_fresh_started";
-const WORKSPACE_ID_KEY = "kinetic_workspace_id";
+const PENDING_SYNC_KEY = "kinetic_pending_sync";
 const USER_NAME_KEY = "kinetic_user_name";
 const WEEK_START_KEY = "kinetic_week_start_day";
 const FREEZE_UNTIL_KEY = "kinetic_freeze_until";
 const REMINDER_ENABLED_KEY = "kinetic_reminder_enabled";
 const REMINDER_TIME_KEY = "kinetic_reminder_time";
 
-function generateWorkspaceId(): string {
-  return `kw_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+function readLocalSettingsSnapshot() {
+  let userName = "Karthik Marella";
+  let weekStartDay: WeekStartDay = "monday";
+  let freezeUntil: string | null = null;
+  let reminderEnabled = false;
+  let reminderTime = "20:00";
+  let theme: "light" | "dark" = "light";
+
+  try {
+    userName = localStorage.getItem(USER_NAME_KEY)?.trim() || "Karthik Marella";
+    const savedStart = localStorage.getItem(WEEK_START_KEY);
+    if (savedStart === "sunday" || savedStart === "monday") weekStartDay = savedStart;
+    freezeUntil = localStorage.getItem(FREEZE_UNTIL_KEY) || null;
+    reminderEnabled = localStorage.getItem(REMINDER_ENABLED_KEY) === "true";
+    reminderTime = localStorage.getItem(REMINDER_TIME_KEY) || "20:00";
+    theme = localStorage.getItem("kinetic_theme_v2") === "dark" ? "dark" : "light";
+  } catch (_) {}
+
+  return {
+    userName,
+    weekStartDay,
+    freezeUntil,
+    reminderEnabled,
+    reminderTime,
+    soundProfile: getSavedSoundProfile(),
+    soundVolume: Math.round(getSavedSoundVolume() * 100),
+    theme,
+    accessPin: getSavedPin(),
+  };
 }
 
 function normalizeDemoIdsForWorkspace(items: Habit[], wsId: string): Habit[] {
@@ -165,7 +210,7 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
   const [habits, setHabits] = useState<Habit[]>([]);
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
-  const [workspaceId, setWorkspaceIdState] = useState("kinetic_default");
+  const [workspaceId, setWorkspaceIdState] = useState(DEFAULT_WORKSPACE_ID);
   const [syncStatus, setSyncStatus] = useState<"synced" | "syncing" | "offline">("syncing");
   const [userName, setUserNameState] = useState("Karthik Marella");
   const [weekStartDay, setWeekStartDayState] = useState<WeekStartDay>("monday");
@@ -184,8 +229,13 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
   const [activeTab, setActiveTab] = useState<"dashboard" | "analytics" | "manage">("dashboard");
   const [weekOffset, setWeekOffset] = useState(0);
 
+  const lastLocalEditAtRef = useRef<number>(0);
+
   // Safe local storage helper
-  const saveLocalHabits = useCallback((items: Habit[]) => {
+  const saveLocalHabits = useCallback((items: Habit[], fromCloud = false) => {
+    if (!fromCloud) {
+      lastLocalEditAtRef.current = Date.now();
+    }
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
     } catch (_) {}
@@ -196,19 +246,143 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
     setTimeout(() => setToast(null), 1800);
   }, []);
 
+  const setCloudSyncOutcome = useCallback(
+    (ok: boolean) => {
+      if (ok) {
+        setSyncStatus("synced");
+        try {
+          localStorage.removeItem(PENDING_SYNC_KEY);
+        } catch (_) {}
+      } else {
+        setSyncStatus("offline");
+        try {
+          localStorage.setItem(PENDING_SYNC_KEY, "true");
+        } catch (_) {}
+        showToast("Saved locally • Cloud sync offline");
+      }
+    },
+    [showToast]
+  );
+
+  const applyRemoteSettings = useCallback(
+    (remote: WorkspaceSettings) => {
+      const nextName = remote.userName?.trim() || "Karthik Marella";
+      setUserNameState(nextName);
+      try {
+        localStorage.setItem(USER_NAME_KEY, nextName);
+      } catch (_) {}
+
+      const nextStart: WeekStartDay =
+        remote.weekStartDay === "sunday" || remote.weekStartDay === "monday"
+          ? remote.weekStartDay
+          : "monday";
+      setWeekStartDayState(nextStart);
+      try {
+        localStorage.setItem(WEEK_START_KEY, nextStart);
+      } catch (_) {}
+      const now = new Date();
+      const targetDate = new Date();
+      targetDate.setDate(now.getDate() + weekOffset * 7);
+      setWeekDays(getWeekDaysForDate(targetDate, now, nextStart));
+
+      setFreezeUntilState(remote.freezeUntil || null);
+      try {
+        if (remote.freezeUntil) {
+          localStorage.setItem(FREEZE_UNTIL_KEY, remote.freezeUntil);
+        } else {
+          localStorage.removeItem(FREEZE_UNTIL_KEY);
+        }
+      } catch (_) {}
+
+      setReminderEnabledState(Boolean(remote.reminderEnabled));
+      setReminderTimeState(remote.reminderTime || "20:00");
+      try {
+        localStorage.setItem(REMINDER_ENABLED_KEY, remote.reminderEnabled ? "true" : "false");
+        localStorage.setItem(REMINDER_TIME_KEY, remote.reminderTime || "20:00");
+      } catch (_) {}
+
+      if (remote.soundProfile) {
+        setSavedSoundProfile(remote.soundProfile);
+      }
+      if (typeof remote.soundVolume === "number") {
+        setSavedSoundVolume(Math.min(100, Math.max(0, remote.soundVolume)) / 100);
+      }
+
+      if (typeof window !== "undefined") {
+        const nextTheme = remote.theme === "dark" ? "dark" : "light";
+        try {
+          localStorage.setItem("kinetic_theme_v2", nextTheme);
+        } catch (_) {}
+        if (nextTheme === "dark") {
+          document.documentElement.classList.add("dark");
+        } else {
+          document.documentElement.classList.remove("dark");
+        }
+        window.dispatchEvent(new Event("kinetic-settings-synced"));
+      }
+
+      if (/^\d{4}$/.test(remote.accessPin || "")) {
+        setSavedPin(remote.accessPin);
+      }
+    },
+    [weekOffset]
+  );
+
+  const refreshFromCloud = useCallback(
+    async (
+      targetWorkspaceId: string,
+      targets: { habits?: boolean; settings?: boolean } = { habits: true, settings: true }
+    ) => {
+      const cleanWorkspaceId = targetWorkspaceId?.trim();
+      if (!cleanWorkspaceId || cleanWorkspaceId.length < 6) return;
+
+      let freshStarted = false;
+      let hasPendingSync = false;
+      try {
+        freshStarted = localStorage.getItem(FRESH_START_KEY) === "true";
+        hasPendingSync = localStorage.getItem(PENDING_SYNC_KEY) === "true";
+      } catch (_) {}
+
+      const tasks: Promise<void>[] = [];
+
+      if (targets.habits && !freshStarted && !hasPendingSync) {
+        tasks.push(
+          fetch("/api/habits", { headers: { "x-workspace-id": cleanWorkspaceId } })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((data) => {
+              if (Array.isArray(data)) {
+                setHabits(data);
+                saveLocalHabits(data, true);
+                setSyncStatus("synced");
+              }
+            })
+            .catch(() => {})
+        );
+      }
+
+      if (targets.settings) {
+        tasks.push(
+          fetchWorkspaceSettings(cleanWorkspaceId)
+            .then((remote) => {
+              if (remote?.exists) {
+                applyRemoteSettings(remote);
+              }
+            })
+            .catch(() => {})
+        );
+      }
+
+      await Promise.all(tasks);
+    },
+    [applyRemoteSettings, saveLocalHabits]
+  );
+
   // Initialize habits on client mount
   useEffect(() => {
     let initialWeekStart: WeekStartDay = "monday";
-    let activeWorkspaceId = "kinetic_default";
+    const activeWorkspaceId = resolveWorkspaceId();
+    setWorkspaceIdState(activeWorkspaceId);
     try {
-      let savedWs = localStorage.getItem(WORKSPACE_ID_KEY);
-      if (!savedWs || savedWs.trim().length < 6) {
-        savedWs = generateWorkspaceId();
-        localStorage.setItem(WORKSPACE_ID_KEY, savedWs);
-      }
-      activeWorkspaceId = savedWs.trim();
-      setWorkspaceIdState(activeWorkspaceId);
-
       const savedName = localStorage.getItem(USER_NAME_KEY);
       if (savedName) setUserNameState(savedName);
 
@@ -254,52 +428,92 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
       }
     })();
 
-    const initialLocalHabits = normalizeDemoIdsForWorkspace(
+    const hasPendingSync = (() => {
+      try {
+        return localStorage.getItem(PENDING_SYNC_KEY) === "true";
+      } catch (_) {
+        return false;
+      }
+    })();
+
+    const cachedHabits =
       loadedHabits !== null
-        ? loadedHabits
-        : isFreshStarted
-        ? []
-        : createDefaultDemoHabits(actualDays, activeWorkspaceId),
-      activeWorkspaceId
-    );
+        ? normalizeDemoIdsForWorkspace(loadedHabits, activeWorkspaceId)
+        : null;
 
-    setHabits(initialLocalHabits);
-    saveLocalHabits(initialLocalHabits);
-    setLoading(false);
+    if (cachedHabits !== null) {
+      setHabits(cachedHabits);
+      saveLocalHabits(cachedHabits, true);
+      setLoading(false);
+    } else if (isFreshStarted) {
+      setHabits([]);
+      saveLocalHabits([], true);
+      setLoading(false);
+    }
 
-    // Sync with Supabase via API (pull remote if available, or push initial local habits up)
+    // Sync habits & workspace settings with Supabase (restores everything even when browser cache is cleared)
     (async () => {
       try {
         setSyncStatus("syncing");
-        const res = await fetch("/api/habits", {
-          headers: { "x-workspace-id": activeWorkspaceId },
-        });
+        const [res, remoteSettings] = await Promise.all([
+          fetch("/api/habits", {
+            headers: { "x-workspace-id": activeWorkspaceId },
+          }),
+          fetchWorkspaceSettings(activeWorkspaceId),
+        ]);
+
+        if (remoteSettings?.exists) {
+          applyRemoteSettings(remoteSettings);
+        } else if (remoteSettings && !remoteSettings.exists) {
+          void saveWorkspaceSettings(readLocalSettingsSnapshot(), activeWorkspaceId);
+        }
+
         if (!res.ok) {
           setSyncStatus("offline");
+          if (cachedHabits === null && !isFreshStarted) {
+            setHabits([]);
+          }
+          setLoading(false);
           return;
         }
         const apiData = await res.json();
         if (Array.isArray(apiData) && apiData.length > 0) {
           if (!isFreshStarted) {
+            try {
+              localStorage.removeItem(PENDING_SYNC_KEY);
+            } catch (_) {}
             setHabits(apiData);
-            saveLocalHabits(apiData);
+            saveLocalHabits(apiData, true);
           }
           setSyncStatus("synced");
-        } else if (initialLocalHabits.length > 0 && !isFreshStarted) {
+        } else if (cachedHabits !== null && cachedHabits.length > 0 && hasPendingSync && !isFreshStarted) {
           const syncRes = await fetch("/api/habits/sync", {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
               "x-workspace-id": activeWorkspaceId,
             },
-            body: JSON.stringify({ habits: initialLocalHabits }),
+            body: JSON.stringify({ habits: cachedHabits }),
           });
+          if (syncRes.ok) {
+            try {
+              localStorage.removeItem(PENDING_SYNC_KEY);
+            } catch (_) {}
+          }
           setSyncStatus(syncRes.ok ? "synced" : "offline");
         } else {
+          // Clean empty board without auto-seeding fake present-week logs
+          setHabits([]);
+          saveLocalHabits([], true);
           setSyncStatus("synced");
         }
       } catch (_) {
         setSyncStatus("offline");
+        if (cachedHabits === null) {
+          setHabits([]);
+        }
+      } finally {
+        setLoading(false);
       }
     })();
   }, [saveLocalHabits]);
@@ -323,26 +537,8 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
     const handleVisibility = () => {
       if (document.visibilityState === "visible") {
         syncDateIfRolledOver();
-        // Pull latest habits from Supabase when returning to the app
-        const freshStarted = (() => {
-          try {
-            return localStorage.getItem(FRESH_START_KEY) === "true";
-          } catch (_) {
-            return false;
-          }
-        })();
-        if (!freshStarted && workspaceId && workspaceId.length >= 6) {
-          fetch("/api/habits", { headers: { "x-workspace-id": workspaceId } })
-            .then((r) => (r.ok ? r.json() : null))
-            .then((data) => {
-              if (Array.isArray(data) && data.length > 0) {
-                setHabits(data);
-                saveLocalHabits(data);
-                setSyncStatus("synced");
-              }
-            })
-            .catch(() => {});
-        }
+        // Pull latest habits & settings from Supabase when returning to the app
+        void refreshFromCloud(workspaceId, { habits: true, settings: true });
       }
     };
 
@@ -355,15 +551,90 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
       window.removeEventListener("focus", syncDateIfRolledOver);
       document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [realTodayIso, weekOffset, weekStartDay, selectedDayIso, workspaceId, saveLocalHabits]);
+  }, [realTodayIso, weekOffset, weekStartDay, selectedDayIso, workspaceId, refreshFromCloud]);
 
-  const setUserName = useCallback((name: string) => {
-    const trimmed = name.trim() || "Karthik Marella";
-    setUserNameState(trimmed);
-    try {
-      localStorage.setItem(USER_NAME_KEY, trimmed);
-    } catch (_) {}
-  }, []);
+  // Live instant sync across devices via Supabase Realtime Broadcast
+  useEffect(() => {
+    const cleanWorkspaceId = workspaceId?.trim();
+    if (!cleanWorkspaceId || cleanWorkspaceId.length < 6) return;
+
+    const supabase = createSupabaseClient(cleanWorkspaceId);
+    if (!supabase) return;
+
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    let pendingHabitsRefresh = false;
+    let pendingSettingsRefresh = false;
+    let disposed = false;
+
+    const flushSync = () => {
+      if (disposed) return;
+
+      const elapsed = Date.now() - lastLocalEditAtRef.current;
+      const localCooldownMs = 1200;
+      if (pendingHabitsRefresh && elapsed < localCooldownMs) {
+        debounceTimer = setTimeout(flushSync, localCooldownMs - elapsed + 80);
+        return;
+      }
+
+      const doHabits = pendingHabitsRefresh;
+      const doSettings = pendingSettingsRefresh;
+      pendingHabitsRefresh = false;
+      pendingSettingsRefresh = false;
+
+      if (doHabits || doSettings) {
+        void refreshFromCloud(cleanWorkspaceId, {
+          habits: doHabits,
+          settings: doSettings,
+        });
+      }
+    };
+
+    const scheduleSync = (table?: string) => {
+      if (disposed) return;
+
+      if (table === "workspace_settings") {
+        pendingSettingsRefresh = true;
+      } else if (table === "habits" || table === "habit_logs") {
+        pendingHabitsRefresh = true;
+      } else {
+        pendingHabitsRefresh = true;
+        pendingSettingsRefresh = true;
+      }
+
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(flushSync, 120);
+    };
+
+    const channel = supabase
+      .channel(`workspace:${cleanWorkspaceId}`)
+      .on("broadcast", { event: "sync" }, (message) => {
+        const table =
+          typeof message?.payload?.table === "string"
+            ? message.payload.table
+            : undefined;
+        scheduleSync(table);
+      })
+      .subscribe();
+
+    return () => {
+      disposed = true;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      void supabase.removeChannel(channel);
+      void supabase.realtime.disconnect();
+    };
+  }, [workspaceId, refreshFromCloud]);
+
+  const setUserName = useCallback(
+    (name: string) => {
+      const trimmed = name.trim() || "Karthik Marella";
+      setUserNameState(trimmed);
+      try {
+        localStorage.setItem(USER_NAME_KEY, trimmed);
+      } catch (_) {}
+      void saveWorkspaceSettings({ userName: trimmed }, workspaceId);
+    },
+    [workspaceId]
+  );
 
   const getLogValue = useCallback((habit: Habit, isoDate: string): number => {
     const log = habit.logs?.find((l) => l.date === isoDate);
@@ -431,18 +702,12 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
           },
           body: JSON.stringify({ habitId, date, value }),
         });
-        if (res.ok) {
-          setSyncStatus("synced");
-        } else {
-          setSyncStatus("offline");
-          showToast("Saved locally • Cloud sync offline");
-        }
+        setCloudSyncOutcome(res.ok);
       } catch (_) {
-        setSyncStatus("offline");
-        showToast("Saved locally • Cloud sync offline");
+        setCloudSyncOutcome(false);
       }
     },
-    [workspaceId, showToast]
+    [workspaceId, setCloudSyncOutcome]
   );
 
   const incrementHabit = useCallback(
@@ -599,18 +864,12 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
             scheduledDate,
           }),
         });
-        if (res.ok) {
-          setSyncStatus("synced");
-        } else {
-          setSyncStatus("offline");
-          showToast("Saved locally • Cloud sync offline");
-        }
+        setCloudSyncOutcome(res.ok);
       } catch (_) {
-        setSyncStatus("offline");
-        showToast("Saved locally • Cloud sync offline");
+        setCloudSyncOutcome(false);
       }
     },
-    [habits.length, selectedDayIso, todayIso, workspaceId, saveLocalHabits, showToast]
+    [habits.length, selectedDayIso, todayIso, workspaceId, saveLocalHabits, showToast, setCloudSyncOutcome]
   );
 
   const updateHabit = useCallback(
@@ -641,18 +900,12 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
           },
           body: JSON.stringify(sanitizedData),
         });
-        if (res.ok) {
-          setSyncStatus("synced");
-        } else {
-          setSyncStatus("offline");
-          showToast("Saved locally • Cloud sync offline");
-        }
+        setCloudSyncOutcome(res.ok);
       } catch (_) {
-        setSyncStatus("offline");
-        showToast("Saved locally • Cloud sync offline");
+        setCloudSyncOutcome(false);
       }
     },
-    [workspaceId, saveLocalHabits, showToast]
+    [workspaceId, saveLocalHabits, showToast, setCloudSyncOutcome]
   );
 
   const setManualStreak = useCallback(
@@ -677,18 +930,12 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
           },
           body: JSON.stringify({ streak: nextStreak }),
         });
-        if (res.ok) {
-          setSyncStatus("synced");
-        } else {
-          setSyncStatus("offline");
-          showToast("Saved locally • Cloud sync offline");
-        }
+        setCloudSyncOutcome(res.ok);
       } catch (_) {
-        setSyncStatus("offline");
-        showToast("Saved locally • Cloud sync offline");
+        setCloudSyncOutcome(false);
       }
     },
-    [workspaceId, saveLocalHabits, showToast]
+    [workspaceId, saveLocalHabits, showToast, setCloudSyncOutcome]
   );
 
   const adjustHabitStreak = useCallback(
@@ -718,18 +965,12 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
           },
           body: JSON.stringify({ streak: nextStreak }),
         });
-        if (res.ok) {
-          setSyncStatus("synced");
-        } else {
-          setSyncStatus("offline");
-          showToast("Saved locally • Cloud sync offline");
-        }
+        setCloudSyncOutcome(res.ok);
       } catch (_) {
-        setSyncStatus("offline");
-        showToast("Saved locally • Cloud sync offline");
+        setCloudSyncOutcome(false);
       }
     },
-    [habits, workspaceId, saveLocalHabits, showToast]
+    [habits, workspaceId, saveLocalHabits, showToast, setCloudSyncOutcome]
   );
 
   const deleteHabit = useCallback(
@@ -747,18 +988,12 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
           method: "DELETE",
           headers: { "x-workspace-id": workspaceId },
         });
-        if (res.ok) {
-          setSyncStatus("synced");
-        } else {
-          setSyncStatus("offline");
-          showToast("Saved locally • Cloud sync offline");
-        }
+        setCloudSyncOutcome(res.ok);
       } catch (_) {
-        setSyncStatus("offline");
-        showToast("Saved locally • Cloud sync offline");
+        setCloudSyncOutcome(false);
       }
     },
-    [workspaceId, saveLocalHabits, showToast]
+    [workspaceId, saveLocalHabits, showToast, setCloudSyncOutcome]
   );
 
   const syncOrderToCloud = useCallback(
@@ -772,18 +1007,12 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
           },
           body: JSON.stringify({ habits: ordered }),
         });
-        if (res.ok) {
-          setSyncStatus("synced");
-        } else {
-          setSyncStatus("offline");
-          showToast("Saved locally • Cloud sync offline");
-        }
+        setCloudSyncOutcome(res.ok);
       } catch (_) {
-        setSyncStatus("offline");
-        showToast("Saved locally • Cloud sync offline");
+        setCloudSyncOutcome(false);
       }
     },
-    [workspaceId, showToast]
+    [workspaceId, setCloudSyncOutcome]
   );
 
   const moveHabitUp = useCallback(
@@ -860,69 +1089,83 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
     [weekStartDay]
   );
 
-  const setWeekStartDay = useCallback((start: WeekStartDay) => {
-    setWeekStartDayState(start);
-    try {
-      localStorage.setItem(WEEK_START_KEY, start);
-    } catch (_) {}
-    const now = new Date();
-    const targetDate = new Date();
-    targetDate.setDate(now.getDate() + weekOffset * 7);
-    const days = getWeekDaysForDate(targetDate, now, start);
-    setWeekDays(days);
-  }, [weekOffset]);
-
-  const setStreakFreeze = useCallback((days: number) => {
-    if (days <= 0) {
-      setFreezeUntilState(null);
+  const setWeekStartDay = useCallback(
+    (start: WeekStartDay) => {
+      setWeekStartDayState(start);
       try {
-        localStorage.removeItem(FREEZE_UNTIL_KEY);
+        localStorage.setItem(WEEK_START_KEY, start);
       } catch (_) {}
-      showToast("Streak Freeze Deactivated");
-      return;
-    }
-    const d = new Date();
-    d.setDate(d.getDate() + (days - 1));
-    const untilIso = formatLocalIso(d);
-    setFreezeUntilState(untilIso);
-    try {
-      localStorage.setItem(FREEZE_UNTIL_KEY, untilIso);
-    } catch (_) {}
-    showToast(`Streak Frozen for ${days} Day${days > 1 ? "s" : ""} ❄️`);
-  }, [showToast]);
+      const now = new Date();
+      const targetDate = new Date();
+      targetDate.setDate(now.getDate() + weekOffset * 7);
+      const days = getWeekDaysForDate(targetDate, now, start);
+      setWeekDays(days);
+      void saveWorkspaceSettings({ weekStartDay: start }, workspaceId);
+    },
+    [weekOffset, workspaceId]
+  );
 
-  const setReminderSettings = useCallback(async (enabled: boolean, time: string) => {
-    if (enabled && typeof window !== "undefined" && "Notification" in window) {
-      if (Notification.permission !== "granted") {
-        const permission = await Notification.requestPermission();
-        if (permission !== "granted") {
-          showToast("Notification permission denied in browser");
-          setReminderEnabledState(false);
-          try {
-            localStorage.setItem(REMINDER_ENABLED_KEY, "false");
-          } catch (_) {}
-          return false;
+  const setStreakFreeze = useCallback(
+    (days: number) => {
+      if (days <= 0) {
+        setFreezeUntilState(null);
+        try {
+          localStorage.removeItem(FREEZE_UNTIL_KEY);
+        } catch (_) {}
+        showToast("Streak Freeze Deactivated");
+        void saveWorkspaceSettings({ freezeUntil: null }, workspaceId);
+        return;
+      }
+      const d = new Date();
+      d.setDate(d.getDate() + (days - 1));
+      const untilIso = formatLocalIso(d);
+      setFreezeUntilState(untilIso);
+      try {
+        localStorage.setItem(FREEZE_UNTIL_KEY, untilIso);
+      } catch (_) {}
+      showToast(`Streak Frozen for ${days} Day${days > 1 ? "s" : ""} ❄️`);
+      void saveWorkspaceSettings({ freezeUntil: untilIso }, workspaceId);
+    },
+    [showToast, workspaceId]
+  );
+
+  const setReminderSettings = useCallback(
+    async (enabled: boolean, time: string) => {
+      if (enabled && typeof window !== "undefined" && "Notification" in window) {
+        if (Notification.permission !== "granted") {
+          const permission = await Notification.requestPermission();
+          if (permission !== "granted") {
+            showToast("Notification permission denied in browser");
+            setReminderEnabledState(false);
+            try {
+              localStorage.setItem(REMINDER_ENABLED_KEY, "false");
+            } catch (_) {}
+            void saveWorkspaceSettings({ reminderEnabled: false, reminderTime: time }, workspaceId);
+            return false;
+          }
         }
       }
-    }
 
-    setReminderEnabledState(enabled);
-    setReminderTimeState(time);
-    try {
-      localStorage.setItem(REMINDER_ENABLED_KEY, enabled ? "true" : "false");
-      localStorage.setItem(REMINDER_TIME_KEY, time);
-    } catch (_) {}
-    const [hStr, mStr] = (time || "20:00").split(":");
-    let h = parseInt(hStr || "20", 10);
-    if (isNaN(h)) h = 20;
-    const m = mStr && mStr.length === 2 ? mStr : "00";
-    const period = h >= 12 ? "PM" : "AM";
-    const h12 = h % 12 === 0 ? 12 : h % 12;
-    const formatted12 = `${String(h12).padStart(2, "0")}:${m} ${period}`;
+      setReminderEnabledState(enabled);
+      setReminderTimeState(time);
+      try {
+        localStorage.setItem(REMINDER_ENABLED_KEY, enabled ? "true" : "false");
+        localStorage.setItem(REMINDER_TIME_KEY, time);
+      } catch (_) {}
+      const [hStr, mStr] = (time || "20:00").split(":");
+      let h = parseInt(hStr || "20", 10);
+      if (isNaN(h)) h = 20;
+      const m = mStr && mStr.length === 2 ? mStr : "00";
+      const period = h >= 12 ? "PM" : "AM";
+      const h12 = h % 12 === 0 ? 12 : h % 12;
+      const formatted12 = `${String(h12).padStart(2, "0")}:${m} ${period}`;
 
-    showToast(enabled ? `Reminder set for ${formatted12}` : "Reminder Disabled");
-    return true;
-  }, [showToast]);
+      showToast(enabled ? `Reminder set for ${formatted12}` : "Reminder Disabled");
+      void saveWorkspaceSettings({ reminderEnabled: enabled, reminderTime: time }, workspaceId);
+      return true;
+    },
+    [showToast, workspaceId]
+  );
 
   const sendTestNotification = useCallback(() => {
     if (typeof window === "undefined" || !("Notification" in window)) {
@@ -987,9 +1230,17 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
   const syncWithSupabase = useCallback(async () => {
     try {
       setSyncStatus("syncing");
-      const res = await fetch("/api/habits", {
-        headers: { "x-workspace-id": workspaceId },
-      });
+      const [res, remoteSettings] = await Promise.all([
+        fetch("/api/habits", {
+          headers: { "x-workspace-id": workspaceId },
+        }),
+        fetchWorkspaceSettings(workspaceId),
+      ]);
+      if (remoteSettings?.exists) {
+        applyRemoteSettings(remoteSettings);
+      } else if (remoteSettings && !remoteSettings.exists) {
+        void saveWorkspaceSettings(readLocalSettingsSnapshot(), workspaceId);
+      }
       if (!res.ok) {
         setSyncStatus("offline");
         showToast("Supabase sync failed");
@@ -1020,7 +1271,7 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
       setSyncStatus("offline");
       showToast("Offline mode • Saved locally");
     }
-  }, [workspaceId, habits, saveLocalHabits, showToast]);
+  }, [workspaceId, habits, saveLocalHabits, showToast, applyRemoteSettings]);
 
   const connectWorkspaceKey = useCallback(
     async (newKey: string) => {
@@ -1036,9 +1287,17 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
 
       try {
         setSyncStatus("syncing");
-        const res = await fetch("/api/habits", {
-          headers: { "x-workspace-id": trimmed },
-        });
+        const [res, remoteSettings] = await Promise.all([
+          fetch("/api/habits", {
+            headers: { "x-workspace-id": trimmed },
+          }),
+          fetchWorkspaceSettings(trimmed),
+        ]);
+        if (remoteSettings?.exists) {
+          applyRemoteSettings(remoteSettings);
+        } else if (remoteSettings && !remoteSettings.exists) {
+          void saveWorkspaceSettings(readLocalSettingsSnapshot(), trimmed);
+        }
         if (!res.ok) {
           setSyncStatus("offline");
           showToast("Saved Sync Key (Offline)");
@@ -1073,7 +1332,7 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
         showToast("Sync Key Saved Locally");
       }
     },
-    [habits, saveLocalHabits, showToast]
+    [habits, saveLocalHabits, showToast, applyRemoteSettings]
   );
 
   const exportBackupData = useCallback(() => {
@@ -1129,14 +1388,26 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
       } catch (_) {}
     }
     try {
-      const res = await fetch("/api/habits/sync", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-workspace-id": targetWs,
-        },
-        body: JSON.stringify({ habits: sanitizedHabits, replace: true }),
-      });
+      const [res] = await Promise.all([
+        fetch("/api/habits/sync", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-workspace-id": targetWs,
+          },
+          body: JSON.stringify({ habits: sanitizedHabits, replace: true }),
+        }),
+        saveWorkspaceSettings(
+          {
+            ...(data.userName ? { userName: String(data.userName) } : {}),
+            ...(data.weekStartDay === "monday" || data.weekStartDay === "sunday"
+              ? { weekStartDay: data.weekStartDay }
+              : {}),
+            ...(data.freezeUntil !== undefined ? { freezeUntil: data.freezeUntil || null } : {}),
+          },
+          targetWs
+        ),
+      ]);
       setSyncStatus(res.ok ? "synced" : "offline");
     } catch (_) {
       setSyncStatus("offline");

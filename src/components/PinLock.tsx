@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import { fetchWorkspaceSettings } from "@/lib/supabase/settings";
 
 const PIN_STORAGE_KEY = "kinetic_pin";
 const SESSION_KEY = "kinetic_unlocked";
@@ -351,6 +352,24 @@ export default function PinLock({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const isUnlocked = sessionStorage.getItem(SESSION_KEY) === "true";
     setView(isUnlocked ? "unlocked" : "landing");
+
+    // Pre-sync PIN & theme from Supabase so clearing cache preserves custom access PIN
+    fetchWorkspaceSettings()
+      .then((remote) => {
+        if (!remote || !remote.exists) return;
+        try {
+          if (/^\d{4}$/.test(remote.accessPin)) {
+            localStorage.setItem(PIN_STORAGE_KEY, remote.accessPin);
+          }
+          localStorage.setItem("kinetic_theme_v2", remote.theme);
+          if (remote.theme === "dark") {
+            document.documentElement.classList.add("dark");
+          } else {
+            document.documentElement.classList.remove("dark");
+          }
+        } catch (_) {}
+      })
+      .catch(() => {});
   }, []);
 
   if (view === null) {

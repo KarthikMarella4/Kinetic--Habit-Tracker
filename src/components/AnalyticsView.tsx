@@ -177,13 +177,16 @@ export default function AnalyticsView() {
             if (catHabits.length === 0) return null;
 
             let catDone = 0;
-            const catTotal = catHabits.length * 7;
+            let catTotal = 0;
             catHabits.forEach((h) => {
               weekDays.forEach((d) => {
-                if (getLogValue(h, d.iso) >= h.target) catDone++;
+                if (isHabitActiveOnDate(h, d.iso)) {
+                  catTotal++;
+                  if (getLogValue(h, d.iso) >= h.target) catDone++;
+                }
               });
             });
-            const pct = Math.round((catDone / catTotal) * 100);
+            const pct = catTotal > 0 ? Math.round((catDone / catTotal) * 100) : 0;
             const color = catHabits[0].color;
 
             return (

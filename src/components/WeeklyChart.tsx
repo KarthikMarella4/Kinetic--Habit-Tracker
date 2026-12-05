@@ -1,18 +1,52 @@
 "use client";
 
 import { useHabits } from "./HabitsProvider";
+import { getWeekDaysForDate, parseLocalIso } from "@/lib/dates";
 
 export default function WeeklyChart() {
-  const { habits, weekDays, selectedDayIso, setSelectedDayIso, getDayCompletionPercent, setActiveTab } =
-    useHabits();
+  const {
+    habits,
+    weekDays,
+    selectedDayIso,
+    setSelectedDayIso,
+    getDayCompletionPercent,
+    isHabitActiveOnDate,
+    weekStartDay,
+    setActiveTab,
+  } = useHabits();
 
-  let totalWeekPct = 0;
-  const dayData = weekDays.map((day) => {
-    const pct = getDayCompletionPercent(day.iso);
-    totalWeekPct += pct;
-    return { ...day, pct };
-  });
+  const dayData = weekDays.map((day) => ({
+    ...day,
+    pct: getDayCompletionPercent(day.iso),
+  }));
+  const totalWeekPct = dayData.reduce((sum, day) => sum + day.pct, 0);
   const avg = habits.length > 0 ? Math.round(totalWeekPct / 7) : 0;
+
+  // Compute real week-over-week comparison against the previous 7 days
+  const currentStart = parseLocalIso(weekDays[0].iso);
+  currentStart.setDate(currentStart.getDate() - 7);
+  const prevWeekDays = getWeekDaysForDate(currentStart, new Date(), weekStartDay);
+  const hasPrevActive = habits.some((h) =>
+    prevWeekDays.some((d) => isHabitActiveOnDate(h, d.iso))
+  );
+  const prevAvg = hasPrevActive
+    ? Math.round(
+        prevWeekDays.reduce((acc, d) => acc + getDayCompletionPercent(d.iso), 0) / 7
+      )
+    : 0;
+  const weekDiff = avg - prevAvg;
+  const diffLabel =
+    habits.length === 0
+      ? "0 habits logged"
+      : !hasPrevActive
+      ? "No prior wk data"
+      : `${weekDiff >= 0 ? "+" : ""}${weekDiff}% vs last wk`;
+  const diffColorClass =
+    habits.length === 0 || !hasPrevActive
+      ? "text-zinc-500 dark:text-zinc-400"
+      : weekDiff >= 0
+      ? "text-emerald-600 dark:text-emerald-400"
+      : "text-rose-500 dark:text-rose-400";
 
   return (
     <section className="px-3.5 sm:px-6">
@@ -25,8 +59,8 @@ export default function WeeklyChart() {
             </h2>
             <div className="flex items-baseline gap-2 mt-1">
               <span className="text-2xl font-black font-mono text-zinc-900 dark:text-white">{avg}%</span>
-              <span className="text-xs text-emerald-600 dark:text-emerald-400 font-mono font-semibold">
-                {habits.length > 0 ? "+14% vs last wk" : "0 habits logged"}
+              <span className={`text-xs font-mono font-semibold ${diffColorClass}`}>
+                {diffLabel}
               </span>
             </div>
           </div>
