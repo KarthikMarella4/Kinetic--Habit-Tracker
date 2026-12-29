@@ -6,6 +6,7 @@ export interface HabitLog {
 }
 
 export type GoalScheduleType = "today" | "daily" | "schedule";
+export type HabitFrequencyMode = "every_day" | "pick_days" | "weekly";
 
 export interface Habit {
   id: string;
@@ -23,6 +24,12 @@ export interface Habit {
   startDate?: string; // ISO date YYYY-MM-DD
   scheduleType?: GoalScheduleType;
   scheduledDate?: string; // ISO date YYYY-MM-DD for "schedule" or "today"
+  icon?: string;
+  frequencyMode?: HabitFrequencyMode;
+  frequencyDays?: number[]; // 1=Mon..7=Sun
+  weeklyTarget?: number;
+  note?: string;
+  reminderTime?: string | null;
 }
 
 export interface HabitFormData {
@@ -36,6 +43,12 @@ export interface HabitFormData {
   startDate?: string;
   scheduleType?: GoalScheduleType;
   scheduledDate?: string;
+  icon?: string;
+  frequencyMode?: HabitFrequencyMode;
+  frequencyDays?: number[];
+  weeklyTarget?: number;
+  note?: string;
+  reminderTime?: string | null;
 }
 
 export interface DayInfo {

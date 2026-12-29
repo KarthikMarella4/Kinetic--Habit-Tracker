@@ -180,7 +180,7 @@ export default function DayStrip() {
               className={`flex flex-col items-center justify-between py-1.5 sm:py-2 px-0.5 sm:px-1 rounded-xl sm:rounded-2xl border transition-all ${
                 isSelected
                   ? "bg-zinc-900 text-white border-zinc-900 shadow-md dark:bg-white dark:text-zinc-950 dark:border-white dark:shadow-xl scale-[1.02]"
-                  : "bg-white hover:bg-zinc-50 text-zinc-800 border-zinc-200/90 shadow-xs dark:bg-[#1c1d21]/80 dark:hover:bg-[#1c1d21] dark:text-zinc-300 dark:border-zinc-800/80"
+                  : "bg-white hover:bg-zinc-50 text-zinc-800 border-zinc-200/90 shadow-xs dark:bg-black dark:hover:bg-zinc-950 dark:text-zinc-300 dark:border-zinc-800/90"
               }`}
             >
               <span

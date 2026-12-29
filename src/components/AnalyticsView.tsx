@@ -1,7 +1,10 @@
 "use client";
 
+import { useState } from "react";
 import { useHabits } from "./HabitsProvider";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Flame } from "lucide-react";
+import HabitIcon from "./HabitIcon";
+import HabitDetailView from "./HabitDetailView";
 
 export default function AnalyticsView() {
   const {
@@ -17,6 +20,20 @@ export default function AnalyticsView() {
     jumpToToday,
     isCurrentWeek,
   } = useHabits();
+  const [selectedHabitId, setSelectedHabitId] = useState<string | null>(null);
+
+  const selectedHabit = selectedHabitId
+    ? habits.find((h) => h.id === selectedHabitId) || null
+    : null;
+
+  if (selectedHabit) {
+    return (
+      <HabitDetailView
+        habit={selectedHabit}
+        onBack={() => setSelectedHabitId(null)}
+      />
+    );
+  }
 
   // Weekly metrics: only count days where habits were actually active per schedule rules
   let totalPossible = 0;
@@ -32,27 +49,23 @@ export default function AnalyticsView() {
   const weeklyRate = totalPossible > 0 ? Math.round((totalCompleted / totalPossible) * 100) : 0;
   const maxStreak = habits.reduce((max, h) => Math.max(max, calculateHabitStreak(h)), 0);
 
-  // Category breakdown
-  const defaultCats = ["Deep Work", "Fitness", "Learning", "Wellness"];
-  const categories = Array.from(new Set([...defaultCats, ...habits.map((h) => h.category)]));
-
   return (
     <div className="space-y-5 pt-3 px-4 sm:px-6">
       {/* KPI Summary */}
       <div className="grid grid-cols-3 gap-1.5 sm:gap-2.5">
-        <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-2.5 sm:p-3.5 shadow-xs">
+        <div className="bg-white dark:bg-black border border-zinc-200 dark:border-zinc-800 rounded-2xl p-2.5 sm:p-3.5 shadow-xs">
           <span className="text-[9px] sm:text-[10px] font-mono uppercase text-zinc-500 dark:text-zinc-400 block truncate">STREAK</span>
           <span className="text-lg sm:text-2xl font-extrabold font-mono mt-0.5 sm:mt-1 block text-[#FF4F00]">{maxStreak}D</span>
           <span className="text-[9px] sm:text-[10px] font-mono text-zinc-500 block truncate">Best Streak</span>
         </div>
-        <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-2.5 sm:p-3.5 shadow-xs">
+        <div className="bg-white dark:bg-black border border-zinc-200 dark:border-zinc-800 rounded-2xl p-2.5 sm:p-3.5 shadow-xs">
           <span className="text-[9px] sm:text-[10px] font-mono uppercase text-zinc-500 dark:text-zinc-400 block truncate">WEEK RATE</span>
           <span className="text-lg sm:text-2xl font-extrabold font-mono mt-0.5 sm:mt-1 block text-zinc-900 dark:text-zinc-50">{weeklyRate}%</span>
           <span className="text-[9px] sm:text-[10px] font-mono text-emerald-600 dark:text-emerald-500 block truncate">
             {totalCompleted}/{totalPossible} Logs
           </span>
         </div>
-        <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-2.5 sm:p-3.5 shadow-xs">
+        <div className="bg-white dark:bg-black border border-zinc-200 dark:border-zinc-800 rounded-2xl p-2.5 sm:p-3.5 shadow-xs">
           <span className="text-[9px] sm:text-[10px] font-mono uppercase text-zinc-500 dark:text-zinc-400 block truncate">PERFECT</span>
           <span className="text-lg sm:text-2xl font-extrabold font-mono mt-0.5 sm:mt-1 block text-zinc-900 dark:text-zinc-50">{perfectDays}/7</span>
           <span className="text-[9px] sm:text-[10px] font-mono text-zinc-500 block truncate">Days 100%</span>
@@ -60,7 +73,7 @@ export default function AnalyticsView() {
       </div>
 
       {/* 7-Day Habit Matrix */}
-      <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-3.5 sm:p-4 shadow-sm">
+      <div className="bg-white dark:bg-black border border-zinc-200 dark:border-zinc-800 rounded-2xl p-3.5 sm:p-4 shadow-sm">
         <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
           <div>
             <h3 className="text-xs sm:text-sm font-bold uppercase tracking-tight text-zinc-900 dark:text-white">Consistency Matrix</h3>
@@ -120,9 +133,26 @@ export default function AnalyticsView() {
               key={h.id}
               className="grid grid-cols-12 items-center gap-1 py-1.5 border-b border-zinc-200/70 dark:border-zinc-800/50 last:border-none"
             >
-              <div className="col-span-5 pr-2">
-                <p className="text-xs font-semibold truncate text-zinc-900 dark:text-white">{h.name}</p>
-                <span className="text-[9px] font-mono text-zinc-500 dark:text-zinc-400 uppercase">{h.category}</span>
+              <div className="col-span-5 pr-2 flex items-center gap-2 min-w-0">
+                <span
+                  className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border"
+                  style={{
+                    backgroundColor: `${h.color}14`,
+                    borderColor: `${h.color}28`,
+                    color: h.color,
+                  }}
+                >
+                  <HabitIcon
+                    iconId={h.icon}
+                    name={h.name}
+                    category={h.category}
+                    className="w-3.5 h-3.5"
+                  />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold truncate text-zinc-900 dark:text-white">{h.name}</p>
+                  <span className="text-[9px] font-mono text-zinc-500 dark:text-zinc-400 uppercase">{h.category}</span>
+                </div>
               </div>
               <div className="col-span-7 grid grid-cols-7 gap-1 items-center">
                 {weekDays.map((d) => {
@@ -168,45 +198,86 @@ export default function AnalyticsView() {
         </div>
       </div>
 
-      {/* Category Breakdown */}
-      <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-4 shadow-sm">
-        <h3 className="text-sm font-bold uppercase tracking-tight mb-3 text-zinc-900 dark:text-white">Category Distribution</h3>
-        <div className="space-y-3">
-          {categories.map((cat) => {
-            const catHabits = habits.filter((h) => h.category === cat);
-            if (catHabits.length === 0) return null;
-
-            let catDone = 0;
-            let catTotal = 0;
-            catHabits.forEach((h) => {
+      {/* Habits Breakdown (replaces Category Distribution) */}
+      <div className="bg-white dark:bg-black border border-zinc-200 dark:border-zinc-800 rounded-2xl p-4 shadow-sm">
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-sm font-bold uppercase tracking-tight text-zinc-900 dark:text-white">
+            By Habit
+          </h3>
+          {habits.length > 0 && (
+            <span className="text-[10px] font-mono text-zinc-400">
+              Tap habit for details
+            </span>
+          )}
+        </div>
+        {habits.length === 0 ? (
+          <p className="text-xs font-mono text-zinc-500 dark:text-zinc-400 py-3 text-center">
+            No habits yet
+          </p>
+        ) : (
+          <div className="space-y-3">
+            {habits.map((h) => {
+              let hDone = 0;
+              let hTotal = 0;
               weekDays.forEach((d) => {
                 if (isHabitActiveOnDate(h, d.iso)) {
-                  catTotal++;
-                  if (getLogValue(h, d.iso) >= h.target) catDone++;
+                  hTotal++;
+                  if (getLogValue(h, d.iso) >= h.target) hDone++;
                 }
               });
-            });
-            const pct = catTotal > 0 ? Math.round((catDone / catTotal) * 100) : 0;
-            const color = catHabits[0].color;
+              const pct = hTotal > 0 ? Math.round((hDone / hTotal) * 100) : 0;
+              const streak = calculateHabitStreak(h);
 
-            return (
-              <div key={cat}>
-                <div className="flex justify-between text-xs font-mono mb-1">
-                  <span className="font-bold uppercase text-zinc-800 dark:text-zinc-200">{cat}</span>
-                  <span className="text-zinc-500 dark:text-zinc-400">
-                    {catDone}/{catTotal} days ({pct}%)
-                  </span>
-                </div>
-                <div className="w-full h-2 bg-zinc-100 dark:bg-zinc-900 rounded-full overflow-hidden">
-                  <div
-                    className="h-full rounded-full transition-all duration-500"
-                    style={{ width: `${pct}%`, backgroundColor: color }}
-                  />
-                </div>
-              </div>
-            );
-          })}
-        </div>
+              return (
+                <button
+                  key={h.id}
+                  type="button"
+                  onClick={() => setSelectedHabitId(h.id)}
+                  className="w-full text-left p-2.5 -mx-1 rounded-xl hover:bg-zinc-50 dark:hover:bg-zinc-900/70 transition-colors cursor-pointer group"
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
+                        style={{
+                          backgroundColor: `${h.color}22`,
+                          color: h.color,
+                        }}
+                      >
+                        <HabitIcon
+                          iconId={h.icon}
+                          name={h.name}
+                          category={h.category}
+                          className="w-4 h-4"
+                        />
+                      </span>
+                      <span className="text-xs font-bold text-zinc-900 dark:text-white truncate">
+                        {h.name}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2 text-xs font-mono shrink-0">
+                      <span className="inline-flex items-center gap-0.5 text-amber-500 font-bold">
+                        <Flame className="w-3 h-3 fill-amber-500 text-amber-500" />
+                        {streak}d
+                      </span>
+                      <span className="text-zinc-500 dark:text-zinc-400 font-semibold">
+                        {pct}%
+                      </span>
+                      <ChevronRight className="w-3.5 h-3.5 text-zinc-400 group-hover:translate-x-0.5 transition-transform" />
+                    </div>
+                  </div>
+                  <div className="w-full h-2 bg-zinc-100 dark:bg-zinc-900 rounded-full overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all duration-500"
+                      style={{ width: `${pct}%`, backgroundColor: h.color }}
+                    />
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

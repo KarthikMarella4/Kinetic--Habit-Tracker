@@ -27,23 +27,14 @@ function LandingPage({ onEnter }: { onEnter: () => void }) {
   }, []);
 
   return (
-    <div className="fixed inset-0 z-[9999] flex flex-col items-center justify-center bg-white overflow-hidden select-none">
-      {/* Subtle background grid */}
+    <div className="fixed inset-0 z-[9999] flex flex-col items-center justify-center bg-[#f5f5f7] dark:bg-[#121316] kinetic-grid-bg overflow-hidden select-none transition-colors duration-200">
+      {/* Soft orange glow behind logo */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none">
-        <div
-          className="absolute inset-0 opacity-[0.035]"
-          style={{
-            backgroundSize: "20px 20px",
-            backgroundImage:
-              "linear-gradient(to right, rgba(0,0,0,0.4) 1px, transparent 1px), linear-gradient(to bottom, rgba(0,0,0,0.4) 1px, transparent 1px)",
-          }}
-        />
-        {/* Soft orange glow behind logo */}
         <div
           className="absolute top-[30%] left-1/2 w-[400px] h-[400px] rounded-full"
           style={{
             transform: "translate(-50%, -50%)",
-            background: "radial-gradient(circle, rgba(255,79,0,0.06) 0%, transparent 70%)",
+            background: "radial-gradient(circle, rgba(255,79,0,0.08) 0%, transparent 70%)",
             animation: "pulseGlow 5s ease-in-out infinite",
           }}
         />
@@ -57,16 +48,16 @@ function LandingPage({ onEnter }: { onEnter: () => void }) {
       >
         {/* Logo Image */}
         <div className="relative">
-          <div className="w-24 h-24 rounded-[28px] overflow-hidden shadow-[0_8px_40px_rgba(0,0,0,0.1)] border border-zinc-100">
+          <div className="w-24 h-24 rounded-[28px] overflow-hidden shadow-[0_8px_40px_rgba(0,0,0,0.12)] border border-zinc-200/80 dark:border-zinc-800">
             <img
-              src="/icon-512.jpg"
+              src="/icon-512.png"
               alt="KINETIC Logo"
               className="w-full h-full object-cover"
             />
           </div>
           {/* Subtle ring */}
           <div
-            className="absolute -inset-2.5 rounded-[34px] border border-[#FF4F00]/15"
+            className="absolute -inset-2.5 rounded-[34px] border border-[#FF4F00]/20"
             style={{ animation: "pulseGlow 3s ease-in-out infinite" }}
           />
         </div>
@@ -74,25 +65,25 @@ function LandingPage({ onEnter }: { onEnter: () => void }) {
         {/* Brand */}
         <div className="text-center">
           <h1
-            className="text-4xl font-extrabold text-zinc-900 tracking-tight"
+            className="text-4xl font-extrabold text-zinc-900 dark:text-white tracking-tight"
             style={{ fontFamily: "var(--font-sans)" }}
           >
             KINETIC
           </h1>
-          <p className="text-[11px] text-zinc-400 mt-1.5 font-mono uppercase tracking-[0.2em]">
+          <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1.5 font-mono uppercase tracking-[0.2em]">
             Precision Habit Tracking
           </p>
         </div>
 
         {/* Tagline */}
-        <p className="text-zinc-500 text-center text-sm max-w-[260px] leading-relaxed">
-          Engineered for focus. Built for consistency. Track your habits with precision.
+        <p className="text-zinc-600 dark:text-zinc-400 text-center text-sm max-w-[260px] leading-relaxed">
+          Built for consistency. Track your habits with precision.
         </p>
 
         {/* Enter Button */}
         <button
           onClick={onEnter}
-          className="group relative mt-3 px-10 py-3.5 rounded-2xl bg-zinc-900 text-white font-bold text-sm tracking-wide shadow-[0_4px_20px_rgba(0,0,0,0.15)] hover:bg-zinc-800 hover:shadow-[0_6px_28px_rgba(0,0,0,0.2)] active:scale-[0.97] transition-all duration-200"
+          className="group relative mt-3 px-10 py-3.5 rounded-2xl bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 font-bold text-sm tracking-wide shadow-[0_4px_20px_rgba(0,0,0,0.15)] hover:bg-zinc-800 dark:hover:bg-zinc-200 hover:shadow-[0_6px_28px_rgba(0,0,0,0.2)] active:scale-[0.97] transition-all duration-200 cursor-pointer"
           style={{ fontFamily: "var(--font-sans)" }}
         >
           <span className="flex items-center gap-2.5">
@@ -118,7 +109,7 @@ function LandingPage({ onEnter }: { onEnter: () => void }) {
         </p>
       </div>
 
-      <style jsx>{`
+      <style>{`
         @keyframes pulseGlow {
           0%, 100% { opacity: 0.6; }
           50% { opacity: 1; }
@@ -202,7 +193,7 @@ function PinEntry({ onSuccess, onBack }: { onSuccess: () => void; onBack: () => 
   ];
 
   return (
-    <div className="fixed inset-0 z-[9999] flex flex-col items-center justify-center bg-[#0a0a0c] overflow-hidden select-none">
+    <div className="fixed inset-0 z-[9999] flex flex-col items-center justify-center bg-[#f5f5f7] dark:bg-[#121316] kinetic-grid-bg overflow-hidden select-none transition-colors duration-200">
       {/* Background glow */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none">
         <div
@@ -218,7 +209,8 @@ function PinEntry({ onSuccess, onBack }: { onSuccess: () => void; onBack: () => 
       {/* Back button */}
       <button
         onClick={onBack}
-        className="absolute top-6 left-6 z-10 p-2.5 rounded-xl bg-white/[0.05] border border-white/[0.08] text-zinc-400 hover:text-white hover:bg-white/[0.1] transition-all active:scale-95"
+        aria-label="Back"
+        className="absolute top-6 left-6 z-10 p-2.5 rounded-xl bg-white dark:bg-black/70 border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-all active:scale-95 shadow-xs dark:shadow-none cursor-pointer"
       >
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <line x1="19" y1="12" x2="5" y2="12" />
@@ -228,7 +220,7 @@ function PinEntry({ onSuccess, onBack }: { onSuccess: () => void; onBack: () => 
 
       {/* Lock Icon */}
       <div className={`mb-6 transition-all duration-500 ${success ? "scale-110 opacity-0 -translate-y-5" : ""}`}>
-        <div className="w-16 h-16 rounded-full bg-gradient-to-br from-[#FF4F00]/20 to-[#FF4F00]/5 border border-[#FF4F00]/20 flex items-center justify-center">
+        <div className="w-16 h-16 rounded-full bg-gradient-to-br from-[#FF4F00]/20 to-[#FF4F00]/5 border border-[#FF4F00]/25 flex items-center justify-center">
           <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke={error ? "#ef4444" : "#FF4F00"} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="transition-colors duration-200">
             <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
             <path d="M7 11V7a5 5 0 0 1 10 0v4" />
@@ -239,10 +231,10 @@ function PinEntry({ onSuccess, onBack }: { onSuccess: () => void; onBack: () => 
 
       {/* Title */}
       <div className={`text-center mb-8 transition-all duration-500 ${success ? "opacity-0 -translate-y-5" : ""}`}>
-        <h1 className="text-lg font-semibold text-white tracking-wide" style={{ fontFamily: "var(--font-sans)" }}>
+        <h1 className="text-lg font-semibold text-zinc-900 dark:text-white tracking-wide" style={{ fontFamily: "var(--font-sans)" }}>
           KINETIC
         </h1>
-        <p className="text-xs text-zinc-500 mt-1 font-mono uppercase tracking-[0.2em]">
+        <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1 font-mono uppercase tracking-[0.2em]">
           Enter Access Code
         </p>
       </div>
@@ -257,7 +249,7 @@ function PinEntry({ onSuccess, onBack }: { onSuccess: () => void; onBack: () => 
                   ? "border-red-500 bg-red-500/80 shadow-[0_0_12px_rgba(239,68,68,0.4)]"
                   : digit
                   ? "border-[#FF4F00] bg-[#FF4F00] shadow-[0_0_12px_rgba(255,79,0,0.35)]"
-                  : "border-zinc-600 bg-transparent"
+                  : "border-zinc-300 dark:border-zinc-600 bg-transparent"
               }`}
             />
             {digit && !error && (
@@ -275,7 +267,7 @@ function PinEntry({ onSuccess, onBack }: { onSuccess: () => void; onBack: () => 
           if (key === "") return <div key={i} />;
           if (key === "del") {
             return (
-              <button key={i} onClick={handleDelete} className="h-[64px] rounded-2xl flex items-center justify-center text-zinc-400 active:bg-white/5 transition-all duration-150 active:scale-95">
+              <button key={i} onClick={handleDelete} aria-label="Delete digit" className="h-[64px] rounded-2xl flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200/70 dark:hover:bg-white/5 active:bg-zinc-200 dark:active:bg-white/10 transition-all duration-150 active:scale-95 cursor-pointer">
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z" />
                   <line x1="18" y1="9" x2="12" y2="15" />
@@ -288,7 +280,7 @@ function PinEntry({ onSuccess, onBack }: { onSuccess: () => void; onBack: () => 
             <button
               key={i}
               onClick={() => handleKeyPress(key)}
-              className="h-[64px] rounded-2xl bg-white/[0.04] border border-white/[0.06] text-white text-2xl font-light flex items-center justify-center hover:bg-white/[0.08] active:bg-[#FF4F00]/20 active:border-[#FF4F00]/30 active:scale-95 transition-all duration-150 backdrop-blur-sm"
+              className="h-[64px] rounded-2xl bg-white dark:bg-black/80 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-white text-2xl font-medium dark:font-light flex items-center justify-center shadow-xs dark:shadow-none hover:bg-zinc-50 dark:hover:bg-zinc-900 active:bg-[#FF4F00]/15 active:border-[#FF4F00]/40 active:scale-95 transition-all duration-150 backdrop-blur-sm cursor-pointer"
               style={{ fontFamily: "var(--font-sans)" }}
             >
               {key}
@@ -322,7 +314,7 @@ function PinEntry({ onSuccess, onBack }: { onSuccess: () => void; onBack: () => 
         </div>
       )}
 
-      <style jsx>{`
+      <style>{`
         @keyframes pulseGlow {
           0%, 100% { opacity: 0.05; transform: translate(-50%, -50%) scale(1); }
           50% { opacity: 0.12; transform: translate(-50%, -50%) scale(1.1); }
@@ -350,6 +342,15 @@ export default function PinLock({ children }: { children: React.ReactNode }) {
   const [view, setView] = useState<LockView | null>(null); // null = loading
 
   useEffect(() => {
+    try {
+      const savedTheme = localStorage.getItem("kinetic_theme_v2");
+      if (savedTheme === "dark") {
+        document.documentElement.classList.add("dark");
+      } else if (savedTheme === "light") {
+        document.documentElement.classList.remove("dark");
+      }
+    } catch (_) {}
+
     const isUnlocked = sessionStorage.getItem(SESSION_KEY) === "true";
     setView(isUnlocked ? "unlocked" : "landing");
 
@@ -374,7 +375,7 @@ export default function PinLock({ children }: { children: React.ReactNode }) {
 
   if (view === null) {
     return (
-      <div className="fixed inset-0 bg-[#0a0a0c] z-[9999] flex items-center justify-center">
+      <div className="fixed inset-0 bg-[#f5f5f7] dark:bg-[#121316] kinetic-grid-bg z-[9999] flex items-center justify-center">
         <div className="w-6 h-6 border-2 border-[#FF4F00] border-t-transparent rounded-full animate-spin" />
       </div>
     );

@@ -50,11 +50,11 @@ export default function HabitsList({ onOpenModal }: HabitsListProps) {
 
   return (
     <section className="px-3.5 sm:px-6">
-      {/* Header: DAILY PROTOCOL & + NEW GOAL */}
+      {/* Header: DAILY PROTOCOL & + NEW HABIT */}
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-2">
           <h2 className="text-sm font-extrabold tracking-tight uppercase text-zinc-900 dark:text-white">DAILY PROTOCOL</h2>
-          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-200/80 dark:bg-[#1c1d21] border border-zinc-300/80 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 font-semibold uppercase">
+          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-200/80 dark:bg-black border border-zinc-300/80 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 font-semibold uppercase">
             {activeDay.isToday ? "TODAY" : `${activeDay.shortDay} ${activeDay.dateNum}`}
           </span>
         </div>
@@ -63,7 +63,7 @@ export default function HabitsList({ onOpenModal }: HabitsListProps) {
           className="text-xs font-mono font-bold text-[#FF4F00] flex items-center gap-1 hover:opacity-80 active:scale-95 transition-transform"
         >
           <Plus className="w-3.5 h-3.5" />
-          <span>NEW GOAL</span>
+          <span>NEW HABIT</span>
         </button>
       </div>
 
@@ -81,7 +81,7 @@ export default function HabitsList({ onOpenModal }: HabitsListProps) {
               className={`px-3.5 py-1.5 rounded-xl text-xs font-mono uppercase tracking-wider shrink-0 transition-all font-bold ${
                 active
                   ? "bg-[#FF4F00] text-white shadow-xs"
-                  : "bg-white hover:bg-zinc-50 text-zinc-700 border border-zinc-200/90 shadow-xs dark:bg-[#1c1d21]/90 dark:text-zinc-400 dark:hover:text-white dark:border-zinc-800/80"
+                  : "bg-white hover:bg-zinc-50 text-zinc-700 border border-zinc-200/90 shadow-xs dark:bg-black dark:text-zinc-400 dark:hover:text-white dark:border-zinc-800/90"
               }`}
             >
               {cat}
@@ -93,7 +93,7 @@ export default function HabitsList({ onOpenModal }: HabitsListProps) {
       {/* Habit Cards */}
       <div className="space-y-3 mt-1 pb-6">
         {filtered.length === 0 ? (
-          <div className="text-center py-10 px-4 rounded-2xl border border-dashed border-zinc-300 dark:border-zinc-800">
+          <div className="text-center py-10 px-4 rounded-[22px] border border-dashed border-zinc-300 dark:border-zinc-800 dark:bg-black/90">
             <p className="text-xs font-mono uppercase text-zinc-500 dark:text-zinc-400">
               {habits.length === 0 ? "No active habits • Start your first streak" : "No habits in this category"}
             </p>
@@ -101,7 +101,7 @@ export default function HabitsList({ onOpenModal }: HabitsListProps) {
               onClick={() => onOpenModal()}
               className="mt-3 px-3.5 py-1.5 rounded-lg bg-[#FF4F00] text-white text-xs font-mono font-bold uppercase hover:opacity-90 transition-opacity"
             >
-              + Add Protocol
+              + Add Habit
             </button>
           </div>
         ) : (
@@ -110,13 +110,13 @@ export default function HabitsList({ onOpenModal }: HabitsListProps) {
           ))
         )}
 
-        {/* Notice for goals scheduled for upcoming dates */}
+        {/* Notice for habits scheduled for upcoming dates */}
         {scheduledFutureHabits.length > 0 && activeDay.isToday && (
-          <div className="mt-3 p-3.5 rounded-2xl bg-zinc-50 dark:bg-zinc-900/60 border border-zinc-200/80 dark:border-zinc-800 flex items-center justify-between text-xs font-mono">
+          <div className="mt-3 p-3.5 rounded-[22px] bg-zinc-50 dark:bg-black border border-zinc-200/80 dark:border-zinc-800/90 flex items-center justify-between text-xs font-mono">
             <div className="flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
               <span className="text-zinc-600 dark:text-zinc-300 font-semibold">
-                {scheduledFutureHabits.length} goal{scheduledFutureHabits.length > 1 ? "s" : ""} scheduled for upcoming dates
+                {scheduledFutureHabits.length} habit{scheduledFutureHabits.length > 1 ? "s" : ""} scheduled for upcoming dates
               </span>
             </div>
             <span className="text-[10px] text-[#FF4F00] font-bold uppercase tracking-wider">

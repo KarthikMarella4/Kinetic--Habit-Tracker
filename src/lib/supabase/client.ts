@@ -1,9 +1,13 @@
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
 
-const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const SUPABASE_URL =
+  import.meta.env.VITE_SUPABASE_URL || import.meta.env.NEXT_PUBLIC_SUPABASE_URL;
+
 const SUPABASE_KEY =
-  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+  import.meta.env.VITE_SUPABASE_ANON_KEY ||
+  import.meta.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+  import.meta.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
 export function isSupabaseConfigured(): boolean {
   return Boolean(SUPABASE_URL && SUPABASE_KEY);
@@ -30,13 +34,4 @@ export function createSupabaseClient(workspaceId?: string): SupabaseClient | nul
       headers,
     },
   });
-}
-
-/**
- * Extract and validate the workspace key from incoming API requests.
- */
-export function getRequestWorkspaceId(headers: Headers): string | null {
-  const raw = headers.get("x-workspace-id")?.trim();
-  if (!raw || raw.length < 6) return null;
-  return raw;
 }

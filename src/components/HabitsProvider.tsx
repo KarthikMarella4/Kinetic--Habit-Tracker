@@ -22,7 +22,33 @@ import {
   saveWorkspaceSettings,
   WorkspaceSettings,
 } from "@/lib/supabase/settings";
+import {
+  fetchWorkspaceHabits,
+  upsertHabitLogRemote,
+  createHabitRemote,
+  updateHabitRemote,
+  deleteHabitRemote,
+  syncHabitsBatchRemote,
+  seedDemoHabitsRemote,
+  clearWorkspaceHabitsRemote,
+} from "@/lib/supabase/habits";
 import { getSavedPin, setSavedPin } from "./PinLock";
+import {
+  clearHabitIconsLocal,
+  clearHabitRemindersLocal,
+  fetchWorkspaceHabitMeta,
+  inferHabitIconId,
+  mergeHabitMeta,
+  readHabitIconsMap,
+  readHabitRemindersMap,
+  removeHabitIcon,
+  removeHabitReminder,
+  saveHabitIcon,
+  saveHabitReminder,
+  saveWorkspaceHabitMeta,
+  writeHabitIconsMap,
+  writeHabitRemindersMap,
+} from "@/lib/habitIcons";
 
 export function isHabitActiveOnDate(
   habit: Habit,
@@ -101,6 +127,7 @@ interface HabitsContextType {
   deleteHabit: (id: string) => Promise<void>;
   moveHabitUp: (habitId: string) => void;
   moveHabitDown: (habitId: string) => void;
+  reorderHabits: (fromIndex: number, toIndex: number) => void;
   incrementHabit: (habitId: string) => Promise<void>;
   decrementHabit: (habitId: string) => Promise<void>;
   toggleMatrixCell: (habitId: string, isoDate: string) => Promise<void>;
@@ -209,7 +236,6 @@ export function useHabits() {
 export function HabitsProvider({ children }: { children: ReactNode }) {
   const [habits, setHabits] = useState<Habit[]>([]);
   const [loading, setLoading] = useState(true);
-  const [toast, setToast] = useState<string | null>(null);
   const [workspaceId, setWorkspaceIdState] = useState(DEFAULT_WORKSPACE_ID);
   const [syncStatus, setSyncStatus] = useState<"synced" | "syncing" | "offline">("syncing");
   const [userName, setUserNameState] = useState("Karthik Marella");
@@ -241,9 +267,8 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
     } catch (_) {}
   }, []);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 1800);
+  const showToast = useCallback((...args: string[]) => {
+    void args;
   }, []);
 
   const setCloudSyncOutcome = useCallback(
@@ -347,12 +372,15 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
 
       if (targets.habits && !freshStarted && !hasPendingSync) {
         tasks.push(
-          fetch("/api/habits", { headers: { "x-workspace-id": cleanWorkspaceId } })
-            .then((r) => (r.ok ? r.json() : null))
-            .then((data) => {
+          Promise.all([
+            fetchWorkspaceHabits(cleanWorkspaceId),
+            fetchWorkspaceHabitMeta(cleanWorkspaceId),
+          ])
+            .then(([data, remoteMeta]) => {
               if (Array.isArray(data)) {
-                setHabits(data);
-                saveLocalHabits(data, true);
+                const merged = mergeHabitMeta(data, remoteMeta);
+                setHabits(merged);
+                saveLocalHabits(merged, true);
                 setSyncStatus("synced");
               }
             })
@@ -438,7 +466,7 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
 
     const cachedHabits =
       loadedHabits !== null
-        ? normalizeDemoIdsForWorkspace(loadedHabits, activeWorkspaceId)
+        ? mergeHabitMeta(normalizeDemoIdsForWorkspace(loadedHabits, activeWorkspaceId))
         : null;
 
     if (cachedHabits !== null) {
@@ -455,11 +483,10 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
     (async () => {
       try {
         setSyncStatus("syncing");
-        const [res, remoteSettings] = await Promise.all([
-          fetch("/api/habits", {
-            headers: { "x-workspace-id": activeWorkspaceId },
-          }),
+        const [apiData, remoteSettings, remoteMeta] = await Promise.all([
+          fetchWorkspaceHabits(activeWorkspaceId),
           fetchWorkspaceSettings(activeWorkspaceId),
+          fetchWorkspaceHabitMeta(activeWorkspaceId),
         ]);
 
         if (remoteSettings?.exists) {
@@ -468,7 +495,7 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
           void saveWorkspaceSettings(readLocalSettingsSnapshot(), activeWorkspaceId);
         }
 
-        if (!res.ok) {
+        if (apiData === null) {
           setSyncStatus("offline");
           if (cachedHabits === null && !isFreshStarted) {
             setHabits([]);
@@ -476,31 +503,35 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
           setLoading(false);
           return;
         }
-        const apiData = await res.json();
-        if (Array.isArray(apiData) && apiData.length > 0) {
+        if (apiData.length > 0) {
           if (!isFreshStarted) {
             try {
               localStorage.removeItem(PENDING_SYNC_KEY);
             } catch (_) {}
-            setHabits(apiData);
-            saveLocalHabits(apiData, true);
+            const merged = mergeHabitMeta(apiData, remoteMeta);
+            setHabits(merged);
+            saveLocalHabits(merged, true);
           }
           setSyncStatus("synced");
         } else if (cachedHabits !== null && cachedHabits.length > 0 && hasPendingSync && !isFreshStarted) {
-          const syncRes = await fetch("/api/habits/sync", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "x-workspace-id": activeWorkspaceId,
-            },
-            body: JSON.stringify({ habits: cachedHabits }),
+          const localIcons: Record<string, string> = {};
+          const localReminders: Record<string, string> = {};
+          cachedHabits.forEach((h) => {
+            if (h.icon) localIcons[h.id] = h.icon;
+            if (h.reminderTime) localReminders[h.id] = h.reminderTime;
           });
-          if (syncRes.ok) {
+          const [syncOk] = await Promise.all([
+            syncHabitsBatchRemote(activeWorkspaceId, cachedHabits),
+            Object.keys(localIcons).length > 0 || Object.keys(localReminders).length > 0
+              ? saveWorkspaceHabitMeta(localIcons, localReminders, activeWorkspaceId)
+              : Promise.resolve(true),
+          ]);
+          if (syncOk) {
             try {
               localStorage.removeItem(PENDING_SYNC_KEY);
             } catch (_) {}
           }
-          setSyncStatus(syncRes.ok ? "synced" : "offline");
+          setSyncStatus(syncOk ? "synced" : "offline");
         } else {
           // Clean empty board without auto-seeding fake present-week logs
           setHabits([]);
@@ -694,15 +725,8 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
   const upsertLog = useCallback(
     async (habitId: string, date: string, value: number) => {
       try {
-        const res = await fetch("/api/habits/log", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-workspace-id": workspaceId,
-          },
-          body: JSON.stringify({ habitId, date, value }),
-        });
-        setCloudSyncOutcome(res.ok);
+        const ok = await upsertHabitLogRemote(workspaceId, habitId, date, value);
+        setCloudSyncOutcome(ok);
       } catch (_) {
         setCloudSyncOutcome(false);
       }
@@ -815,12 +839,14 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
       }
 
       const manualStreak = Math.max(0, Math.floor(Number(data.streak) || 0));
+      const resolvedIcon = data.icon || inferHabitIconId(data.name, data.category);
 
       const newHabit: Habit = {
         id: `habit_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         name: data.name,
         category: data.category,
         color: data.color,
+        icon: resolvedIcon,
         target: data.target,
         unit: data.unit || "session",
         streak: manualStreak,
@@ -831,8 +857,12 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
         scheduleType,
         scheduledDate,
         timerMinutes: data.timerMinutes,
+        reminderTime: data.reminderTime ?? null,
         logs: [],
       };
+
+      const nextIcons = saveHabitIcon(newHabit.id, resolvedIcon);
+      const nextReminders = saveHabitReminder(newHabit.id, data.reminderTime);
 
       setHabits((prev) => {
         const next = [...prev, newHabit];
@@ -840,17 +870,12 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
         return next;
       });
 
-      showToast("New Goal Added");
+      showToast("New Habit Added");
 
       // Background server sync with Supabase
       try {
-        const res = await fetch("/api/habits", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-workspace-id": workspaceId,
-          },
-          body: JSON.stringify({
+        const [created] = await Promise.all([
+          createHabitRemote(workspaceId, {
             id: newHabit.id,
             name: data.name,
             category: data.category,
@@ -863,8 +888,9 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
             scheduleType,
             scheduledDate,
           }),
-        });
-        setCloudSyncOutcome(res.ok);
+          saveWorkspaceHabitMeta(nextIcons, nextReminders, workspaceId),
+        ]);
+        setCloudSyncOutcome(Boolean(created));
       } catch (_) {
         setCloudSyncOutcome(false);
       }
@@ -881,6 +907,12 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
         }),
       };
 
+      const nextIcons = data.icon ? saveHabitIcon(id, data.icon) : null;
+      const nextReminders =
+        data.reminderTime !== undefined
+          ? saveHabitReminder(id, data.reminderTime)
+          : null;
+
       setHabits((prev) => {
         const next = prev.map((h) =>
           h.id === id ? { ...h, ...sanitizedData, updatedAt: new Date().toISOString() } : h
@@ -889,18 +921,20 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
         return next;
       });
 
-      showToast("Goal Updated");
+      showToast("Habit Updated");
 
       try {
-        const res = await fetch(`/api/habits/${id}`, {
-          method: "PUT",
-          headers: {
-            "Content-Type": "application/json",
-            "x-workspace-id": workspaceId,
-          },
-          body: JSON.stringify(sanitizedData),
-        });
-        setCloudSyncOutcome(res.ok);
+        const [updated] = await Promise.all([
+          updateHabitRemote(workspaceId, id, sanitizedData),
+          nextIcons || nextReminders
+            ? saveWorkspaceHabitMeta(
+                nextIcons || readHabitIconsMap(),
+                nextReminders || readHabitRemindersMap(),
+                workspaceId
+              )
+            : Promise.resolve(true),
+        ]);
+        setCloudSyncOutcome(Boolean(updated));
       } catch (_) {
         setCloudSyncOutcome(false);
       }
@@ -922,15 +956,8 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
       showToast(`Manual Streak: ${nextStreak}d 🔥`);
 
       try {
-        const res = await fetch(`/api/habits/${habitId}`, {
-          method: "PUT",
-          headers: {
-            "Content-Type": "application/json",
-            "x-workspace-id": workspaceId,
-          },
-          body: JSON.stringify({ streak: nextStreak }),
-        });
-        setCloudSyncOutcome(res.ok);
+        const updated = await updateHabitRemote(workspaceId, habitId, { streak: nextStreak });
+        setCloudSyncOutcome(Boolean(updated));
       } catch (_) {
         setCloudSyncOutcome(false);
       }
@@ -957,15 +984,8 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
       showToast(delta > 0 ? `+${delta} Streak Added 🔥` : "Manual Streak Updated");
 
       try {
-        const res = await fetch(`/api/habits/${habitId}`, {
-          method: "PUT",
-          headers: {
-            "Content-Type": "application/json",
-            "x-workspace-id": workspaceId,
-          },
-          body: JSON.stringify({ streak: nextStreak }),
-        });
-        setCloudSyncOutcome(res.ok);
+        const updated = await updateHabitRemote(workspaceId, habitId, { streak: nextStreak });
+        setCloudSyncOutcome(Boolean(updated));
       } catch (_) {
         setCloudSyncOutcome(false);
       }
@@ -975,6 +995,8 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
 
   const deleteHabit = useCallback(
     async (id: string) => {
+      const nextIcons = removeHabitIcon(id);
+      const nextReminders = removeHabitReminder(id);
       setHabits((prev) => {
         const next = prev.filter((h) => h.id !== id);
         saveLocalHabits(next);
@@ -984,11 +1006,11 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
       showToast("Habit Removed");
 
       try {
-        const res = await fetch(`/api/habits/${id}`, {
-          method: "DELETE",
-          headers: { "x-workspace-id": workspaceId },
-        });
-        setCloudSyncOutcome(res.ok);
+        const [ok] = await Promise.all([
+          deleteHabitRemote(workspaceId, id),
+          saveWorkspaceHabitMeta(nextIcons, nextReminders, workspaceId),
+        ]);
+        setCloudSyncOutcome(ok);
       } catch (_) {
         setCloudSyncOutcome(false);
       }
@@ -999,15 +1021,8 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
   const syncOrderToCloud = useCallback(
     async (ordered: Habit[]) => {
       try {
-        const res = await fetch("/api/habits/sync", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-workspace-id": workspaceId,
-          },
-          body: JSON.stringify({ habits: ordered }),
-        });
-        setCloudSyncOutcome(res.ok);
+        const ok = await syncHabitsBatchRemote(workspaceId, ordered);
+        setCloudSyncOutcome(ok);
       } catch (_) {
         setCloudSyncOutcome(false);
       }
@@ -1055,17 +1070,39 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
     [saveLocalHabits, syncOrderToCloud, showToast]
   );
 
+  const reorderHabits = useCallback(
+    (fromIndex: number, toIndex: number) => {
+      if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0) return;
+      let updatedOrder: Habit[] | null = null;
+      setHabits((prev) => {
+        if (fromIndex >= prev.length || toIndex >= prev.length) return prev;
+        const next = [...prev];
+        const [moved] = next.splice(fromIndex, 1);
+        next.splice(toIndex, 0, moved);
+        updatedOrder = next.map((h, i) => ({ ...h, order: i }));
+        saveLocalHabits(updatedOrder);
+        return updatedOrder;
+      });
+      if (updatedOrder) {
+        void syncOrderToCloud(updatedOrder);
+        showToast("Habit Order Updated");
+      }
+    },
+    [saveLocalHabits, syncOrderToCloud, showToast]
+  );
+
   const fetchHabits = useCallback(async () => {
     try {
       setSyncStatus("syncing");
-      const res = await fetch("/api/habits", {
-        headers: { "x-workspace-id": workspaceId },
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data) && data.length > 0) {
-          setHabits(data);
-          saveLocalHabits(data);
+      const [data, remoteMeta] = await Promise.all([
+        fetchWorkspaceHabits(workspaceId),
+        fetchWorkspaceHabitMeta(workspaceId),
+      ]);
+      if (data !== null) {
+        if (data.length > 0) {
+          const merged = mergeHabitMeta(data, remoteMeta);
+          setHabits(merged);
+          saveLocalHabits(merged);
         }
         setSyncStatus("synced");
       } else {
@@ -1199,15 +1236,16 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
     }
   }, [habits, checkIsHabitActive, todayIso, getLogValue, calculateHabitStreak, userName, showToast]);
 
-  // Periodic reminder checker
+  // Periodic reminder checker (global daily + per-habit reminders)
   useEffect(() => {
-    if (!reminderEnabled || typeof window === "undefined" || !("Notification" in window)) return;
+    if (typeof window === "undefined" || !("Notification" in window)) return;
     if (Notification.permission !== "granted") return;
 
     const interval = setInterval(() => {
       const now = new Date();
       const currentHHMM = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-      if (currentHHMM === reminderTime) {
+
+      if (reminderEnabled && currentHHMM === reminderTime) {
         const lastSentKey = "kinetic_last_reminder_sent";
         const lastSent = localStorage.getItem(lastSentKey);
         if (lastSent !== todayIso) {
@@ -1216,12 +1254,25 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
           const bestStreak = habits.length > 0 ? habits.reduce((acc, h) => Math.max(acc, calculateHabitStreak(h)), 0) : 0;
           if (uncompleted > 0) {
             new Notification("Kinetic Focus Reminder", {
-              body: `${userName}, you have ${uncompleted} protocol${uncompleted > 1 ? "s" : ""} remaining to protect your ${bestStreak}-day streak! 🔥`,
+              body: `${userName}, you have ${uncompleted} habit${uncompleted > 1 ? "s" : ""} remaining to protect your ${bestStreak}-day streak! 🔥`,
             });
             localStorage.setItem(lastSentKey, todayIso);
           }
         }
       }
+
+      habits.forEach((h) => {
+        if (!h.reminderTime || h.reminderTime !== currentHHMM) return;
+        if (!checkIsHabitActive(h, todayIso)) return;
+        if (getLogValue(h, todayIso) >= h.target) return;
+        const perHabitKey = `kinetic_last_habit_reminder_${h.id}`;
+        if (localStorage.getItem(perHabitKey) !== todayIso) {
+          new Notification(`Habit Reminder: ${h.name}`, {
+            body: `Time for "${h.name}" (${h.target} ${h.unit})`,
+          });
+          localStorage.setItem(perHabitKey, todayIso);
+        }
+      });
     }, 30000);
 
     return () => clearInterval(interval);
@@ -1230,39 +1281,42 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
   const syncWithSupabase = useCallback(async () => {
     try {
       setSyncStatus("syncing");
-      const [res, remoteSettings] = await Promise.all([
-        fetch("/api/habits", {
-          headers: { "x-workspace-id": workspaceId },
-        }),
+      const [remoteHabits, remoteSettings, remoteMeta] = await Promise.all([
+        fetchWorkspaceHabits(workspaceId),
         fetchWorkspaceSettings(workspaceId),
+        fetchWorkspaceHabitMeta(workspaceId),
       ]);
       if (remoteSettings?.exists) {
         applyRemoteSettings(remoteSettings);
       } else if (remoteSettings && !remoteSettings.exists) {
         void saveWorkspaceSettings(readLocalSettingsSnapshot(), workspaceId);
       }
-      if (!res.ok) {
+      if (remoteHabits === null) {
         setSyncStatus("offline");
         showToast("Supabase sync failed");
         return;
       }
-      const remoteHabits = await res.json();
-      if (Array.isArray(remoteHabits) && remoteHabits.length > 0) {
-        setHabits(remoteHabits);
-        saveLocalHabits(remoteHabits);
+      if (remoteHabits.length > 0) {
+        const merged = mergeHabitMeta(remoteHabits, remoteMeta);
+        setHabits(merged);
+        saveLocalHabits(merged);
         setSyncStatus("synced");
         showToast("Synced from Supabase ☁️");
       } else if (habits.length > 0) {
-        const pushRes = await fetch("/api/habits/sync", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-workspace-id": workspaceId,
-          },
-          body: JSON.stringify({ habits }),
+        const localIcons: Record<string, string> = {};
+        const localReminders: Record<string, string> = {};
+        habits.forEach((h) => {
+          if (h.icon) localIcons[h.id] = h.icon;
+          if (h.reminderTime) localReminders[h.id] = h.reminderTime;
         });
-        setSyncStatus(pushRes.ok ? "synced" : "offline");
-        showToast(pushRes.ok ? "Uploaded Habits to Supabase ☁️" : "Supabase sync failed");
+        const [pushOk] = await Promise.all([
+          syncHabitsBatchRemote(workspaceId, habits),
+          Object.keys(localIcons).length > 0 || Object.keys(localReminders).length > 0
+            ? saveWorkspaceHabitMeta(localIcons, localReminders, workspaceId)
+            : Promise.resolve(true),
+        ]);
+        setSyncStatus(pushOk ? "synced" : "offline");
+        showToast(pushOk ? "Uploaded Habits to Supabase ☁️" : "Supabase sync failed");
       } else {
         setSyncStatus("synced");
         showToast("Supabase Connected ☁️");
@@ -1287,42 +1341,45 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
 
       try {
         setSyncStatus("syncing");
-        const [res, remoteSettings] = await Promise.all([
-          fetch("/api/habits", {
-            headers: { "x-workspace-id": trimmed },
-          }),
+        const [remoteHabits, remoteSettings, remoteMeta] = await Promise.all([
+          fetchWorkspaceHabits(trimmed),
           fetchWorkspaceSettings(trimmed),
+          fetchWorkspaceHabitMeta(trimmed),
         ]);
         if (remoteSettings?.exists) {
           applyRemoteSettings(remoteSettings);
         } else if (remoteSettings && !remoteSettings.exists) {
           void saveWorkspaceSettings(readLocalSettingsSnapshot(), trimmed);
         }
-        if (!res.ok) {
+        if (remoteHabits === null) {
           setSyncStatus("offline");
           showToast("Saved Sync Key (Offline)");
           return;
         }
-        const remoteHabits = await res.json();
-        if (Array.isArray(remoteHabits) && remoteHabits.length > 0) {
+        if (remoteHabits.length > 0) {
           try {
             localStorage.removeItem(FRESH_START_KEY);
           } catch (_) {}
-          setHabits(remoteHabits);
-          saveLocalHabits(remoteHabits);
+          const merged = mergeHabitMeta(remoteHabits, remoteMeta);
+          setHabits(merged);
+          saveLocalHabits(merged);
           setSyncStatus("synced");
           showToast("Connected & Loaded from Supabase ☁️");
         } else if (habits.length > 0) {
-          const pushRes = await fetch("/api/habits/sync", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "x-workspace-id": trimmed,
-            },
-            body: JSON.stringify({ habits }),
+          const localIcons: Record<string, string> = {};
+          const localReminders: Record<string, string> = {};
+          habits.forEach((h) => {
+            if (h.icon) localIcons[h.id] = h.icon;
+            if (h.reminderTime) localReminders[h.id] = h.reminderTime;
           });
-          setSyncStatus(pushRes.ok ? "synced" : "offline");
-          showToast(pushRes.ok ? "Connected & Pushed to Supabase ☁️" : "Sync Key Updated");
+          const [pushOk] = await Promise.all([
+            syncHabitsBatchRemote(trimmed, habits),
+            Object.keys(localIcons).length > 0 || Object.keys(localReminders).length > 0
+              ? saveWorkspaceHabitMeta(localIcons, localReminders, trimmed)
+              : Promise.resolve(true),
+          ]);
+          setSyncStatus(pushOk ? "synced" : "offline");
+          showToast(pushOk ? "Connected & Pushed to Supabase ☁️" : "Sync Key Updated");
         } else {
           setSyncStatus("synced");
           showToast("Cloud Sync Key Connected ☁️");
@@ -1354,9 +1411,18 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
     }
     const sanitizedHabits: Habit[] = data.habits.map((h: Habit) => ({
       ...h,
+      icon: h.icon || inferHabitIconId(h.name, h.category),
       streak: Math.max(0, Math.floor(Number(h.streak) || 0)),
       logs: Array.isArray(h.logs) ? h.logs : [],
     }));
+    const importedIcons: Record<string, string> = {};
+    const importedReminders: Record<string, string> = {};
+    sanitizedHabits.forEach((h) => {
+      if (h.icon) importedIcons[h.id] = h.icon;
+      if (h.reminderTime) importedReminders[h.id] = h.reminderTime;
+    });
+    writeHabitIconsMap(importedIcons);
+    writeHabitRemindersMap(importedReminders);
     const targetWs =
       typeof data.workspaceId === "string" && data.workspaceId.trim().length >= 6
         ? data.workspaceId.trim()
@@ -1388,15 +1454,9 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
       } catch (_) {}
     }
     try {
-      const [res] = await Promise.all([
-        fetch("/api/habits/sync", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-workspace-id": targetWs,
-          },
-          body: JSON.stringify({ habits: sanitizedHabits, replace: true }),
-        }),
+      const [ok] = await Promise.all([
+        syncHabitsBatchRemote(targetWs, sanitizedHabits, true),
+        saveWorkspaceHabitMeta(importedIcons, importedReminders, targetWs),
         saveWorkspaceSettings(
           {
             ...(data.userName ? { userName: String(data.userName) } : {}),
@@ -1408,7 +1468,7 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
           targetWs
         ),
       ]);
-      setSyncStatus(res.ok ? "synced" : "offline");
+      setSyncStatus(ok ? "synced" : "offline");
     } catch (_) {
       setSyncStatus("offline");
     }
@@ -1438,7 +1498,7 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
     setWeekOffset(0);
     const actualDays = getCurrentWeekDays();
     setWeekDays(actualDays);
-    const demoHabits = createDefaultDemoHabits(actualDays, workspaceId);
+    const demoHabits = mergeHabitMeta(createDefaultDemoHabits(actualDays, workspaceId));
     saveLocalHabits(demoHabits);
     setHabits(demoHabits);
     const today = actualDays.find((d) => d.isToday) || actualDays[0];
@@ -1447,17 +1507,17 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
     setLoading(false);
 
     try {
-      const res = await fetch("/api/habits/seed", {
-        method: "POST",
-        headers: { "x-workspace-id": workspaceId },
-      });
-      if (res.ok) {
-        const seeded = await res.json();
-        if (Array.isArray(seeded?.habits) && seeded.habits.length > 0) {
-          setHabits(seeded.habits);
-          saveLocalHabits(seeded.habits);
-        }
+      const [seededHabits, remoteMeta] = await Promise.all([
+        seedDemoHabitsRemote(workspaceId),
+        fetchWorkspaceHabitMeta(workspaceId),
+      ]);
+      if (Array.isArray(seededHabits) && seededHabits.length > 0) {
+        const merged = mergeHabitMeta(seededHabits, remoteMeta);
+        setHabits(merged);
+        saveLocalHabits(merged);
         setSyncStatus("synced");
+      } else {
+        setSyncStatus(seededHabits !== null ? "synced" : "offline");
       }
     } catch (_) {
       setSyncStatus("offline");
@@ -1469,17 +1529,19 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
     try {
       localStorage.setItem(FRESH_START_KEY, "true");
     } catch (_) {}
+    const emptyIcons = clearHabitIconsLocal();
+    const emptyReminders = clearHabitRemindersLocal();
     saveLocalHabits([]);
     setHabits([]);
     showToast("All Habits Cleared • Fresh Board Ready");
     setLoading(false);
 
     try {
-      const res = await fetch("/api/habits/seed", {
-        method: "DELETE",
-        headers: { "x-workspace-id": workspaceId },
-      });
-      setSyncStatus(res.ok ? "synced" : "offline");
+      const [ok] = await Promise.all([
+        clearWorkspaceHabitsRemote(workspaceId),
+        saveWorkspaceHabitMeta(emptyIcons, emptyReminders, workspaceId),
+      ]);
+      setSyncStatus(ok ? "synced" : "offline");
     } catch (_) {
       setSyncStatus("offline");
     }
@@ -1504,6 +1566,7 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
         deleteHabit,
         moveHabitUp,
         moveHabitDown,
+        reorderHabits,
         incrementHabit,
         decrementHabit,
         toggleMatrixCell,
@@ -1526,7 +1589,7 @@ export function HabitsProvider({ children }: { children: ReactNode }) {
         getDayCompletedCount,
         calculateHabitStreak,
         isHabitActiveOnDate: checkIsHabitActive,
-        toast,
+        toast: null,
         showToast,
         weekStartDay,
         setWeekStartDay,

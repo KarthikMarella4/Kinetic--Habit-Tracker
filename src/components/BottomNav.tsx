@@ -2,15 +2,11 @@
 
 import { useHabits } from "./HabitsProvider";
 
-interface BottomNavProps {
-  onOpenModal?: () => void;
-}
-
-export default function BottomNav({ onOpenModal }: BottomNavProps) {
+export default function BottomNav() {
   const { activeTab, setActiveTab } = useHabits();
 
   return (
-    <nav className="w-full bg-white/95 dark:bg-[#18181b]/95 backdrop-blur-md border-t border-zinc-200/90 dark:border-zinc-800/80 rounded-none sm:rounded-b-[42px] px-3 sm:px-6 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:pb-4 flex items-center justify-around select-none shadow-[0_-4px_20px_rgba(0,0,0,0.03)] dark:shadow-none transition-colors">
+    <nav className="w-full bg-white/95 dark:bg-[#18181b]/95 backdrop-blur-md border-t border-zinc-200/90 dark:border-zinc-800/80 px-3 sm:px-6 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:pb-3.5 flex items-center justify-around select-none shadow-[0_-4px_20px_rgba(0,0,0,0.03)] dark:shadow-none transition-colors">
       {/* TODAY Tab */}
       <button
         onClick={() => setActiveTab("dashboard")}
@@ -34,32 +30,6 @@ export default function BottomNav({ onOpenModal }: BottomNavProps) {
         </svg>
         <span className="text-[10px] font-mono uppercase tracking-[0.15em] font-extrabold leading-none">
           TODAY
-        </span>
-      </button>
-
-      {/* STREAKS Tab */}
-      <button
-        onClick={() => setActiveTab("analytics")}
-        className={`flex flex-col items-center gap-1 py-0.5 px-4 transition-all duration-150 active:scale-95 ${
-          activeTab === "analytics"
-            ? "text-[#FF4F00]"
-            : "text-zinc-400 hover:text-zinc-900 dark:text-zinc-500 dark:hover:text-zinc-200"
-        }`}
-      >
-        <svg
-          className="w-5 h-5"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2.4"
-          strokeLinecap="round"
-        >
-          <line x1="6" y1="20" x2="6" y2="13" />
-          <line x1="12" y1="20" x2="12" y2="6" />
-          <line x1="18" y1="20" x2="18" y2="11" />
-        </svg>
-        <span className="text-[10px] font-mono uppercase tracking-[0.15em] font-extrabold leading-none">
-          STREAKS
         </span>
       </button>
 
@@ -93,6 +63,32 @@ export default function BottomNav({ onOpenModal }: BottomNavProps) {
         </svg>
         <span className="text-[10px] font-mono uppercase tracking-[0.15em] font-extrabold leading-none">
           MANAGE
+        </span>
+      </button>
+
+      {/* STREAKS Tab */}
+      <button
+        onClick={() => setActiveTab("analytics")}
+        className={`flex flex-col items-center gap-1 py-0.5 px-4 transition-all duration-150 active:scale-95 ${
+          activeTab === "analytics"
+            ? "text-[#FF4F00]"
+            : "text-zinc-400 hover:text-zinc-900 dark:text-zinc-500 dark:hover:text-zinc-200"
+        }`}
+      >
+        <svg
+          className="w-5 h-5"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+        >
+          <line x1="6" y1="20" x2="6" y2="13" />
+          <line x1="12" y1="20" x2="12" y2="6" />
+          <line x1="18" y1="20" x2="18" y2="11" />
+        </svg>
+        <span className="text-[10px] font-mono uppercase tracking-[0.15em] font-extrabold leading-none">
+          STREAKS
         </span>
       </button>
     </nav>
